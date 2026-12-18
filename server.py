@@ -78,6 +78,17 @@ def _fetch_media_sync():
             except Exception:
                 cover = None
 
+        # 播放进度：timedelta -> 秒。播放器不上报时 end<=0，视为不可用。
+        position = duration = None
+        try:
+            tl = session.get_timeline_properties()
+            position = max(0.0, tl.position.total_seconds())
+            end = max(0.0, tl.end_time.total_seconds())
+            seek_max = max(0.0, tl.max_seek_time.total_seconds())
+            duration = end if end > 0 else seek_max
+        except Exception:
+            position = duration = None
+
         if not title and not artist:
             return {"available": False}
         return {
@@ -87,6 +98,9 @@ def _fetch_media_sync():
             "album": album,
             "playing": status == 4,
             "cover": cover,
+            "position": position,
+            "duration": duration,
+            "seekable": bool(duration and duration > 0),
         }
 
     try:
@@ -108,6 +122,28 @@ def get_media_info():
         _media_cache["data"] = data
         _media_cache["ts"] = time.time()
     return data
+
+
+def seek_to(seconds):
+    """跳转到指定秒数。返回是否成功发出命令（播放器不一定响应）。"""
+    if not MEDIA_AVAILABLE:
+        return False
+
+    async def _do():
+        mgr = await _MediaManager.request_async()
+        session = mgr.get_current_session()
+        if session is None:
+            return False
+        ticks = int(max(0.0, float(seconds)) * 10_000_000)  # 秒 -> 100ns ticks
+        try:
+            return bool(await session.try_change_playback_position_async(ticks))
+        except Exception:
+            return False
+
+    try:
+        return asyncio.run(_do())
+    except Exception:
+        return False
 
 # ---------------------------------------------------------------------------
 # Windows 媒体按键（虚拟键码）
@@ -226,6 +262,8 @@ def do_action(action, value=None):
         toggle_mute()
     elif action == "volume" and value is not None:
         set_volume(value)
+    elif action == "seek" and value is not None:
+        return seek_to(value)
     else:
         return False
     return True
@@ -378,6 +416,14 @@ HTML = r"""<!DOCTYPE html>
   .np-badge i{width:5px;height:5px;border-radius:50%;background:var(--accent2)}
   .np-badge.paused{color:var(--sub);background:rgba(255,255,255,.08)}
   .np-badge.paused i{background:var(--sub)}
+  /* 进度条 */
+  .np-progress{margin-top:14px;display:none}
+  .np-progress.show{display:block}
+  .np-times{display:flex;justify-content:space-between;font-size:11px;color:var(--sub);
+    font-variant-numeric:tabular-nums;margin-bottom:6px}
+  .seek{width:100%;height:6px;margin:0}
+  .seek::-webkit-slider-thumb{width:16px;height:16px}
+  .np-noseek{font-size:11px;color:var(--sub);margin-top:12px;opacity:.8}
   .wrap{width:100%;max-width:420px}
   header{display:flex;align-items:center;justify-content:space-between;margin:8px 2px 22px}
   h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.5px}
@@ -442,6 +488,11 @@ HTML = r"""<!DOCTYPE html>
         <span class="np-badge paused" id="npBadge"><i></i><span id="npBadgeText">暂停</span></span>
       </div>
     </div>
+    <div class="np-progress" id="npProgress">
+      <div class="np-times"><span id="npCur">0:00</span><span id="npDur">0:00</span></div>
+      <input type="range" class="seek" id="seek" min="0" max="1000" value="0">
+    </div>
+    <div class="np-noseek" id="npNoseek" style="display:none">该播放器未提供播放进度</div>
   </div>
 
   <div class="card">
@@ -507,10 +558,18 @@ const npTitle = document.getElementById('npTitle');
 const npArtist = document.getElementById('npArtist');
 const npBadge = document.getElementById('npBadge');
 const npBadgeText = document.getElementById('npBadgeText');
+const npProgress = document.getElementById('npProgress');
+const seek = document.getElementById('seek');
+const npCur = document.getElementById('npCur');
+const npDur = document.getElementById('npDur');
+const npNoseek = document.getElementById('npNoseek');
 let playing = false;
 let toastTimer;
 let lastCover = null;   // 上一张封面 dataURL，用于避免重复取色
 let lastTitle = '';
+let seeking = false;    // 正在拖动进度条
+let seekVal = 0;
+let progDuration = 0;
 
 if (PRECISE) {
   slider.style.display = 'block';
@@ -599,6 +658,21 @@ function colorFromCover(dataUrl){
   img.src = dataUrl;
 }
 
+function fmtTime(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(sec/60), s = sec%60;
+  return m + ':' + (s<10 ? '0' : '') + s;
+}
+
+function renderProgress(cur, dur){
+  if(!dur || dur<=0){ return; }
+  npCur.textContent = fmtTime(cur);
+  npDur.textContent = fmtTime(dur);
+  const pct = Math.max(0, Math.min(1, cur/dur));
+  seek.value = Math.round(pct*1000);
+  seek.style.setProperty('--p', (pct*100)+'%');
+}
+
 function paintNowPlaying(d){
   if(!d || !d.available){ npCard.style.display='none'; return; }
   npCard.style.display='block';
@@ -620,6 +694,16 @@ function paintNowPlaying(d){
     colorFromCover(d.cover);
   } else if(!d.cover){
     lastCover = null;
+  }
+  // 进度：播放器上报时长才显示进度条
+  progDuration = d.duration || 0;
+  if(progDuration > 0){
+    npProgress.classList.add('show');
+    npNoSeek.style.display = 'none';
+    if(!seeking) renderProgress(d.position || 0, progDuration);
+  } else {
+    npProgress.classList.remove('show');
+    npNoSeek.style.display = 'block';   // 网易云等不支持进度的播放器
   }
 }
 
@@ -675,6 +759,25 @@ slider.addEventListener('input', ()=>{
 slider.addEventListener('change', ()=>{
   send('volume', Number(slider.value));
 });
+
+// 进度条：拖动时本地预览，松手后跳转
+seek.addEventListener('input', ()=>{
+  seeking = true;
+  seekVal = Number(seek.value)/1000 * progDuration;
+  renderProgress(seekVal, progDuration);
+});
+seek.addEventListener('change', ()=>{
+  seeking = false;
+  send('seek', Number(seekVal.toFixed(2)));
+  showToast('已跳转到 ' + fmtTime(seekVal));
+});
+
+// 本地平滑推进度：播放时每 250ms 自增，轮询时由服务端校准
+setInterval(()=>{
+  if(seeking || !playing || progDuration<=0) return;
+  const cur = Math.min(progDuration, Number(seek.value)/1000*progDuration + 0.25);
+  renderProgress(cur, progDuration);
+}, 250);
 
 async function ping(){
   try{
