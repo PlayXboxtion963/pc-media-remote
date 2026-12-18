@@ -400,8 +400,10 @@ HTML = r"""<!DOCTYPE html>
     background-attachment:fixed;
     color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
     display:flex; flex-direction:column; align-items:center; min-height:100vh; padding:20px 16px 32px;
-    transition:background 1.2s ease;
   }
+  /* 切歌入场动效 */
+  @keyframes npIn{from{opacity:.25;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+  .np.refresh > *{animation:npIn .6s cubic-bezier(.2,.8,.2,1)}
   /* 正在播放 */
   .np{display:flex;align-items:center;gap:16px}
   .np-cover{width:76px;height:76px;flex:0 0 76px;border-radius:14px;object-fit:cover;
@@ -570,7 +572,11 @@ let toastTimer;
 let lastCover = null;   // 上一张封面 dataURL，用于避免重复取色
 let lastTitle = '';
 const VIZ_ENABLED = true;   // 背景频谱动画开关
-let vizH = 0.65, vizS = 0.62, vizL = 0.55;  // 频谱色调，取色后会被覆盖
+// 主题色调：cur 是当前显示值，target 是封面取到的目标值，逐帧缓动过渡
+let themeCur = {h:0.65, s:0.62, l:0.55};
+let themeTarget = {h:0.65, s:0.62, l:0.55};
+let themeRaf = 0;
+let vizH = 0.65, vizS = 0.62, vizL = 0.55;  // 频谱色调（= themeCur，供动画帧读取）
 let seeking = false;    // 正在拖动进度条
 let seekVal = 0;
 let progDuration = 0;
@@ -652,15 +658,50 @@ function colorFromCover(dataUrl){
       let [h,s,l]=rgbToHsl(sr/n,sg/n,sb/n);
       s=Math.min(0.72, Math.max(0.34, s));   // 收敛饱和度，保证文字可读
       l=Math.min(0.30, Math.max(0.14, l));
-      const root=document.documentElement.style;
-      root.setProperty('--c1', hslToCss(h,s,l+0.10));
-      root.setProperty('--c2', hslToCss((h+0.04)%1, s*0.9, Math.max(0.06,l-0.04)));
-      root.setProperty('--c3', hslToCss((h+0.92+1)%1, s*0.8, l+0.02));
-      root.setProperty('--accent', hslToCss(h, Math.max(0.55,s), Math.min(0.68,l+0.34)));
-      vizH=h; vizS=s; vizL=l;  // 频谱动画跟随封面主色
+      // 不直接改 CSS 变量（那样会瞬间跳色），而是设为目标色，交给动画帧缓动过渡
+      themeTarget = {h, s, l};
+      startThemeTween();
     }catch(e){}
   };
   img.src = dataUrl;
+}
+
+// 色相按最短路径插值，避免从红到紫绕一大圈经过绿
+function lerpHue(a, b, t){
+  let d = ((b - a) % 1 + 1.5) % 1 - 0.5;   // 归一到 [-0.5, 0.5)
+  return (a + d * t + 1) % 1;
+}
+
+// 把一组主题色写入背景渐变变量 + 频谱色变量
+function paintTheme(t){
+  const root = document.documentElement.style;
+  root.setProperty('--c1', hslToCss(t.h, t.s, Math.min(0.40, t.l+0.10)));
+  root.setProperty('--c2', hslToCss((t.h+0.04)%1, t.s*0.9, Math.max(0.06, t.l-0.04)));
+  root.setProperty('--c3', hslToCss((t.h+0.92)%1, t.s*0.8, Math.min(0.42, t.l+0.02)));
+  root.setProperty('--accent', hslToCss(t.h, Math.max(0.55,t.s), Math.min(0.68, t.l+0.34)));
+  vizH=t.h; vizS=t.s; vizL=t.l;  // 频谱与背景同步变色
+}
+
+// 逐帧缓动：从当前色平滑过渡到目标色（约 1.1 秒，easeInOutCubic）
+function startThemeTween(){
+  if(themeRaf) cancelAnimationFrame(themeRaf);
+  const from = {h:themeCur.h, s:themeCur.s, l:themeCur.l};
+  let t0 = null;
+  const DUR = 1100;
+  function step(ts){
+    if(t0===null) t0 = ts;
+    let p = Math.min(1, (ts - t0)/DUR);
+    const e = p<0.5 ? 4*p*p*p : 1-Math.pow(-2*p+2,3)/2;
+    themeCur = {
+      h: lerpHue(from.h, themeTarget.h, e),
+      s: from.s + (themeTarget.s - from.s)*e,
+      l: from.l + (themeTarget.l - from.l)*e,
+    };
+    paintTheme(themeCur);
+    if(p<1) themeRaf = requestAnimationFrame(step);
+    else { themeRaf = 0; themeCur = {h:themeTarget.h, s:themeTarget.s, l:themeTarget.l}; paintTheme(themeCur); }
+  }
+  themeRaf = requestAnimationFrame(step);
 }
 
 function fmtTime(sec){
@@ -685,6 +726,9 @@ function paintNowPlaying(d){
     npTitle.textContent = d.title || '未知歌曲';
     npArtist.textContent = d.artist ? (d.album ? d.artist+' · '+d.album : d.artist) : (d.album || '');
     lastTitle = d.title;
+    // 重放入场动效：移除 class -> 强制回流 -> 重新加上
+    const npEl = npCard.querySelector('.np');
+    if(npEl){ npEl.classList.remove('refresh'); void npEl.offsetWidth; npEl.classList.add('refresh'); }
   }
   npBadge.classList.toggle('paused', !d.playing);
   npBadgeText.textContent = d.playing ? '正在播放' : '已暂停';
@@ -861,6 +905,7 @@ setInterval(pollNowPlaying, 2500);
     if(document.hidden){ cancelAnimationFrame(raf); running=false; }
     else start();
   });
+  paintTheme(themeCur);  // 初始主题色（频谱与背景同步）
   start();
 })();
 </script>
