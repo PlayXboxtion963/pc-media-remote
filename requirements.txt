@@ -1,0 +1,16 @@
+# Optional dependencies for PC Media Remote
+# Install with: pip install -r requirements.txt
+#
+# All dependencies are OPTIONAL - the basic remote works with Python stdlib alone.
+# - pycaw/comtypes : precise volume slider
+# - winrt-*        : now-playing info (title/artist/cover) and cover-based color theming
+#
+# Note: Python 3.9+ is required. Use the modular winrt packages below.
+
+pycaw; sys_platform == "win32"
+comtypes; sys_platform == "win32"
+winrt-runtime>=4.0; sys_platform == "win32"
+winrt-Windows.Media.Control; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Foundation.Collections; sys_platform == "win32"
