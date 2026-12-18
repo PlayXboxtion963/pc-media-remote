@@ -433,8 +433,9 @@ HTML = r"""<!DOCTYPE html>
   .status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sub)}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 3px rgba(255,107,129,.15);transition:.25s}
   .dot.on{background:var(--accent2);box-shadow:0 0 0 3px rgba(89,224,200,.18)}
-  .card{background:linear-gradient(160deg,var(--card),var(--card2));border:1px solid rgba(255,255,255,.06);
-    border-radius:22px;padding:22px 18px;margin-bottom:16px;box-shadow:0 18px 40px rgba(0,0,0,.28)}
+  .card{background:rgba(22,24,46,.42);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);
+    border:1px solid rgba(255,255,255,.14);
+    border-radius:22px;padding:22px 18px;margin-bottom:16px;box-shadow:0 18px 40px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.10)}
   .label{font-size:12px;color:var(--sub);text-transform:uppercase;letter-spacing:1.4px;margin:0 0 16px 4px}
   .transport{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:14px;align-items:center}
   button{font:inherit;color:var(--ink);border:0;cursor:pointer;background:none;transition:transform .08s ease,filter .15s}
