@@ -27,7 +27,7 @@ import asyncio
 import threading
 
 PORT = 8765
-VOLUME_STEP = 2  # +/- 按钮每次调整的音量（Windows 音量一格 = 2%）
+VOLUME_STEP = 1  # 音量 +/- 按钮每次调整的百分比（单击 +1%，长按连续增加）
 
 # 媒体信息读取（可选）：模块化 winrt，读取当前播放的歌名/歌手/封面
 MEDIA_AVAILABLE = False
@@ -631,15 +631,41 @@ async function pollNowPlaying(){
   }catch(e){}
 }
 
+// 普通按钮：点击触发
 document.querySelectorAll('[data-action]').forEach(btn=>{
+  const a = btn.dataset.action;
+  if (a === 'volume_up' || a === 'volume_down') return; // 音量按钮单独处理长按
   btn.addEventListener('click', ()=>{
-    const a = btn.dataset.action;
     send(a);
     showToast(a==='play_pause' ? '播放/暂停' :
               a==='next' ? '下一曲' : a==='prev' ? '上一曲' :
               a==='stop' ? '停止' : a==='mute' ? '静音' : a.replace('_',' '));
   });
 });
+
+// 音量按钮：单击一次 +1%；按住超过 450ms 后每 120ms 连续增加
+function bindHoldVolume(btn){
+  const action = btn.dataset.action;
+  let delayTimer = null, repeatTimer = null;
+  const fire = ()=>send(action);
+  const start = (e)=>{
+    e.preventDefault();
+    fire();                                   // 立即响应一下
+    delayTimer = setTimeout(()=>{             // 长按后进入连发
+      repeatTimer = setInterval(fire, 120);
+    }, 450);
+  };
+  const stop = ()=>{
+    clearTimeout(delayTimer);
+    clearInterval(repeatTimer);
+    delayTimer = repeatTimer = null;
+  };
+  btn.addEventListener('pointerdown', start);
+  ['pointerup','pointerleave','pointercancel','pointerout'].forEach(
+    ev=>btn.addEventListener(ev, stop));
+}
+document.querySelectorAll('[data-action="volume_up"],[data-action="volume_down"]')
+  .forEach(bindHoldVolume);
 
 let slideTimer;
 slider.addEventListener('input', ()=>{
