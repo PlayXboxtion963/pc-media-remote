@@ -424,7 +424,8 @@ HTML = r"""<!DOCTYPE html>
   .seek{width:100%;height:6px;margin:0}
   .seek::-webkit-slider-thumb{width:16px;height:16px}
   .np-noseek{font-size:11px;color:var(--sub);margin-top:12px;opacity:.8}
-  .wrap{width:100%;max-width:420px}
+  #viz{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+  .wrap{width:100%;max-width:420px;position:relative;z-index:1}
   header{display:flex;align-items:center;justify-content:space-between;margin:8px 2px 22px}
   h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.5px}
   .status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sub)}
@@ -472,6 +473,7 @@ HTML = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
+<canvas id="viz" aria-hidden="true"></canvas>
 <div class="wrap">
   <header>
     <h1>电脑遥控器</h1>
@@ -567,6 +569,8 @@ let playing = false;
 let toastTimer;
 let lastCover = null;   // 上一张封面 dataURL，用于避免重复取色
 let lastTitle = '';
+const VIZ_ENABLED = true;   // 背景频谱动画开关
+let vizH = 0.65, vizS = 0.62, vizL = 0.55;  // 频谱色调，取色后会被覆盖
 let seeking = false;    // 正在拖动进度条
 let seekVal = 0;
 let progDuration = 0;
@@ -653,6 +657,7 @@ function colorFromCover(dataUrl){
       root.setProperty('--c2', hslToCss((h+0.04)%1, s*0.9, Math.max(0.06,l-0.04)));
       root.setProperty('--c3', hslToCss((h+0.92+1)%1, s*0.8, l+0.02));
       root.setProperty('--accent', hslToCss(h, Math.max(0.55,s), Math.min(0.68,l+0.34)));
+      vizH=h; vizS=s; vizL=l;  // 频谱动画跟随封面主色
     }catch(e){}
   };
   img.src = dataUrl;
@@ -789,6 +794,75 @@ ping();
 pollNowPlaying();
 setInterval(ping, 5000);
 setInterval(pollNowPlaying, 2500);
+
+// ===== 背景频谱动画 =====
+// 浏览器无法读取系统音频数据，这里用算法模拟律动：
+// 播放时柱状跳动、暂停时平滑归零；色调跟随封面取色。
+(function(){
+  const cv = document.getElementById('viz');
+  if(!cv || !VIZ_ENABLED) return;
+  const ctx = cv.getContext('2d');
+  const N = 56;                              // 柱子数量
+  const disp = new Array(N).fill(0);         // 当前显示高度(平滑用)
+  const phase = Array.from({length:N}, ()=>Math.random()*Math.PI*2);
+  let W=0, H=0, dpr=1, t=0, raf=0, running=false;
+
+  function resize(){
+    dpr = Math.min(2, window.devicePixelRatio||1);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W*dpr); cv.height = Math.floor(H*dpr);
+    cv.style.width = W+'px'; cv.style.height = H+'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  window.addEventListener('resize', resize, {passive:true});
+  resize();
+
+  function frame(){
+    ctx.clearRect(0,0,W,H);
+    t += playing ? 0.05 : 0.014;
+    const barW = W/N;
+    const amp = playing ? H*0.42 : H*0.05;   // 播放幅度大，暂停幅度小
+    for(let i=0;i<N;i++){
+      const x = (i+0.5)/N;
+      const env = Math.pow(Math.sin(x*Math.PI), 1.25);   // 中间高两边低的包络
+      const wave = Math.sin(t*1.7+phase[i])*0.45
+                 + Math.sin(t*3.3+i*0.42)*0.30
+                 + Math.sin(t*0.9+phase[i]*1.6)*0.25;
+      const target = (0.25 + 0.35*(wave*0.5+0.5)) * env;
+      // 平滑跟随，避免跳变
+      const speed = playing ? 0.20 : 0.06;
+      disp[i] += (target - disp[i]) * speed;
+      const bh = Math.max(1.5, disp[i]*amp);
+      const bw = Math.max(1.5, barW*0.55);
+      const bx = i*barW + (barW-bw)/2;
+      const y = H - bh;
+      const g = ctx.createLinearGradient(0, H, 0, y);
+      g.addColorStop(0, hslToCss(vizH, vizS, vizL, 0.02));
+      g.addColorStop(0.6, hslToCss(vizH, vizS, vizL+0.06, 0.18));
+      g.addColorStop(1, hslToCss(vizH, Math.min(0.9,vizS+0.12), Math.min(0.72,vizL+0.28), 0.42));
+      ctx.fillStyle = g;
+      const r = Math.min(bw/2, 5);
+      ctx.beginPath();
+      ctx.moveTo(bx, H);
+      ctx.lineTo(bx, y+r);
+      ctx.quadraticCurveTo(bx, y, bx+r, y);
+      ctx.lineTo(bx+bw-r, y);
+      ctx.quadraticCurveTo(bx+bw, y, bx+bw, y+r);
+      ctx.lineTo(bx+bw, H);
+      ctx.closePath();
+      ctx.fill();
+    }
+    raf = requestAnimationFrame(frame);
+  }
+
+  function start(){ if(!running){ running=true; frame(); } }
+  // 页面不可见时暂停动画，省电
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.hidden){ cancelAnimationFrame(raf); running=false; }
+    else start();
+  });
+  start();
+})();
 </script>
 </body>
 </html>
