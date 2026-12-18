@@ -27,6 +27,7 @@ import asyncio
 import threading
 
 PORT = 8765
+VOLUME_STEP = 2  # +/- 按钮每次调整的音量（Windows 音量一格 = 2%）
 
 # 媒体信息读取（可选）：模块化 winrt，读取当前播放的歌名/歌手/封面
 MEDIA_AVAILABLE = False
@@ -218,9 +219,9 @@ def do_action(action, value=None):
     elif action == "stop":
         _press(VK_MEDIA_STOP)
     elif action == "volume_up":
-        volume_step(5)
+        volume_step(VOLUME_STEP)
     elif action == "volume_down":
-        volume_step(-5)
+        volume_step(-VOLUME_STEP)
     elif action == "mute":
         toggle_mute()
     elif action == "volume" and value is not None:
